@@ -90,11 +90,12 @@ def three_way_match(
         inv_qty = sum((ln.quantity for ln in inv_lines.get(sku, [])), Decimal("0"))
 
         po_price = po_lines.get(sku, [None])[0].unit_price if po_lines.get(sku) else Decimal("0")
-        inv_price = inv_lines.get(sku, [None])[0].unit_price if inv_lines.get(sku) else Decimal("0")
+        inv_prices = sorted({ln.unit_price for ln in inv_lines.get(sku, [])})
+        price_summary = ", ".join(map(str, inv_prices)) or "0"
 
         audit.append(
             f"  sku={sku}: po_qty={po_qty} gr_qty={gr_qty} inv_qty={inv_qty} "
-            f"po_price={po_price} inv_price={inv_price}"
+            f"po_price={po_price} inv_price={price_summary}"
         )
 
         # Invoice for something not on PO
@@ -128,11 +129,13 @@ def three_way_match(
                 },
             ))
 
-        # Price variance: invoice vs. PO
-        if po_price > 0 and inv_price > 0:
+        # Quantities add across split lines, but each distinct price must pass.
+        price_logic = os.getenv("PRICE_VARIANCE_LOGIC", "and").lower()
+        for inv_price in inv_prices:
+            if po_price <= 0 or inv_price <= 0:
+                continue
             price_delta = inv_price - po_price
-            price_pct_delta = (price_delta / po_price) if po_price else Decimal("0")
-            price_logic = os.getenv("PRICE_VARIANCE_LOGIC", "and").lower()
+            price_pct_delta = price_delta / po_price
             price_flag = (
                 abs(price_delta) > price_tol_usd or abs(price_pct_delta) > price_tol_pct
                 if price_logic == "or"

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+import pytest
+
 from src.match import three_way_match
 from src.models import LineItem
 from tests.fixtures import clean_gr, clean_invoice, clean_po
@@ -57,6 +59,32 @@ def test_price_variance_within_tolerance_approves() -> None:
     inv.untaxed_total = Decimal("1510.00")
     result = three_way_match(clean_po(), clean_gr(), inv)
     assert result.recommended_action == "approve"
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("price,logic,action", [
+    ("100", "and", "approve"),
+    ("104", "and", "approve"),
+    ("104", "or", "route_for_review"),
+    ("200", "and", "route_for_review"),
+])
+def test_each_split_line_uses_the_price_tolerance(monkeypatch, reverse, price, logic, action):
+    monkeypatch.setenv("PRICE_VARIANCE_LOGIC", logic)
+    inv = clean_invoice()
+    item = inv.lines[0]
+    half = item.quantity / 2
+    lines = [
+        item.model_copy(update={"quantity": half, "unit_price": p, "line_total": half * p})
+        for p in (item.unit_price, Decimal(price))
+    ]
+    inv.lines[:1] = lines[::-1] if reverse else lines
+    inv.total = inv.untaxed_total = sum(line.line_total for line in inv.lines)
+
+    result = three_way_match(clean_po(), clean_gr(), inv)
+    assert result.recommended_action == action
+    if action == "route_for_review":
+        assert [d.code for d in result.discrepancies] == ["PRICE_VARIANCE"]
+        assert result.discrepancies[0].evidence["invoice_unit_price"] == price
 
 
 def test_invoiced_not_ordered_blocks() -> None:
